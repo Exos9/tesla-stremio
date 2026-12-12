@@ -1,5 +1,7 @@
 # Tesla Stremio
 
+Live app: https://exos9.github.io/tesla-stremio/ (deployed by GitHub Actions on every push to `main`)
+
 A Stremio-style web app built for the Tesla in-car browser. It runs entirely in the
 browser: no streaming server and no home upload needed.
 
