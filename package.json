@@ -1,0 +1,23 @@
+{
+  "name": "tesla-stremio",
+  "version": "1.0.0",
+  "description": "Stremio-style player for the Tesla browser, fully client-side",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "@mediabunny/aac-encoder": "^1.66.7",
+    "@mediabunny/ac3": "^1.66.7",
+    "@mediabunny/dts": "^1.66.7",
+    "@mediabunny/truehd": "^1.66.7",
+    "mediabunny": "^1.66.7"
+  },
+  "devDependencies": {
+    "vite": "^8.4.2"
+  },
+  "private": true,
+  "type": "module"
+}
