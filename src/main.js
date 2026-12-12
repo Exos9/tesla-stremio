@@ -1,7 +1,7 @@
 import './styles.css';
 import {
   addons, settings, auth, progress, homeCatalogs, fetchCatalog, search, fetchMeta,
-  fetchStreams, fetchSubtitles, stremioLogin, stremioLogout, importAccountAddons, classifyStream,
+  fetchStreams, fetchSubtitles, stremioLogin, stremioLogout, importAccountAddons, classifyStream, relayed,
 } from './addons.js';
 import { langName, normLang } from './lang.js';
 import { loadSubtitle } from './subs.js';
@@ -283,7 +283,7 @@ async function viewPlayer() {
   const startAt = resume && resume.stream?.url === cur.stream.url && resume.position < resume.duration - 30 ? resume.position : 0;
   const headers = cur.stream.behaviorHints?.proxyHeaders?.request;
 
-  engine.open(cur.stream.url, { headers, preferredLangs: st.audioLangs, startAt }).then((r) => {
+  engine.open(cur.stream.url, { headers, preferredLangs: st.audioLangs, startAt, relayUrl: st.relayUrl }).then((r) => {
     if (r.mode === 'native') {
       modeEl.textContent = 'Direct';
       banner.textContent = `Playing directly because ${r.reason}. Audio switching and AC3/DTS conversion are unavailable for this stream.`;
@@ -292,7 +292,7 @@ async function viewPlayer() {
       statusEl.classList.add('hidden');
     } else {
       const a = audioTracks.find((t) => t.id === audioSel);
-      modeEl.textContent = a && !a.copyOk ? 'In-browser audio conversion' : 'In-browser remux';
+      modeEl.textContent = (a && !a.copyOk ? 'In-browser audio conversion' : 'In-browser remux') + (engine.viaRelay ? ' · via relay' : '');
     }
   }).catch((e) => {
     statusEl.textContent = e.message || String(e);
@@ -347,7 +347,7 @@ async function viewPlayer() {
     showMenu('Audio', audioTracks.map((t) => h('button', { class: 'mitem' + (t.id === engine.currentAudioId ? ' on' : ''), onclick: async () => {
       menu.classList.add('hidden');
       audioSel = t.id;
-      modeEl.textContent = t.copyOk ? 'In-browser remux' : 'In-browser audio conversion';
+      modeEl.textContent = (t.copyOk ? 'In-browser remux' : 'In-browser audio conversion') + (engine.viaRelay ? ' · via relay' : '');
       await engine.setAudioTrack(t.id);
     } }, t.label)));
   };
@@ -436,11 +436,27 @@ async function viewSettings() {
       toast('Saved');
     } }, 'Save'));
 
+  const relayIn = h('input', { class: 'bigin', value: st.relayUrl, placeholder: 'https://tesla-stremio-relay.you.workers.dev/?token=…' });
+  const relayOut = h('p', { class: 'hint' });
+  const relayBox = h('section', { class: 'panel' }, h('h2', {}, 'Stream relay (optional)'),
+    h('p', { class: 'hint' }, 'Debrid links often block in-browser reading (no CORS), which leaves AC3/DTS streams silent and audio switching off. A small relay you deploy for free on Cloudflare fixes that. It is only used for links that need it. Setup: relay/README.md in the repo.'),
+    relayIn,
+    h('div', { class: 'btnrow', style: { marginTop: '12px' } },
+      h('button', { class: 'btn primary', onclick: () => { settings.set({ relayUrl: relayIn.value.trim() }); toast('Saved'); } }, 'Save'),
+      h('button', { class: 'btn', onclick: async () => {
+        relayOut.textContent = 'Testing…';
+        try {
+          const u = new URL(relayIn.value.trim()); u.searchParams.set('ping', '1');
+          const r = await fetch(u); relayOut.textContent = r.ok ? 'Relay works.' : `Relay answered ${r.status}: ${await r.text()}`;
+        } catch (e) { relayOut.textContent = 'Could not reach relay: ' + e.message; }
+      } }, 'Test relay')),
+    relayOut);
+
   const diagBox = h('section', { class: 'panel' }, h('h2', {}, 'Diagnostics'),
     h('p', { class: 'hint' }, 'Run this in the car to see which codecs its browser supports, and to test if a stream link allows in-browser playback.'),
     h('button', { class: 'btn', onclick: () => go('#/diag') }, 'Open diagnostics'));
 
-  app.replaceChildren(...shell('settings', accountBox, addonBox, prefBox, diagBox));
+  app.replaceChildren(...shell('settings', accountBox, addonBox, prefBox, relayBox, diagBox));
 
   const all = await addons.all();
   addonList.replaceChildren(...all.map((ad) => h('div', { class: 'addon' },
@@ -457,7 +473,10 @@ async function viewDiag() {
   const testOut = h('pre', { class: 'diag' });
   app.replaceChildren(...shell('settings', h('h1', {}, 'Diagnostics'), out,
     h('h2', {}, 'Test a stream link'),
-    h('form', { class: 'searchbar', onsubmit: async (e) => { e.preventDefault(); testOut.textContent = 'Testing…'; testOut.textContent = await testStreamUrl(urlIn.value.trim()); } },
+    h('form', { class: 'searchbar', onsubmit: async (e) => { e.preventDefault(); testOut.textContent = 'Testing…'; testOut.textContent = await testStreamUrl(urlIn.value.trim());
+      const relay = settings.get().relayUrl;
+      if (relay) testOut.textContent += '\n\n--- Through your relay ---\n' + await testStreamUrl(relayed(relay, urlIn.value.trim()));
+    } },
       urlIn, h('button', { class: 'btn primary' }, 'Test')),
     testOut));
   out.textContent = await runDiagnostics();

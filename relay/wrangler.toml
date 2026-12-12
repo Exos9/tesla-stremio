@@ -1,0 +1,7 @@
+name = "tesla-stremio-relay"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+# Only the app's origin may use the relay from a browser. Use "*" to allow any.
+ALLOWED_ORIGIN = "https://exos9.github.io"

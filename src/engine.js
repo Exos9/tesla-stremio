@@ -34,6 +34,7 @@ const COPYABLE_AUDIO = ['aac', 'opus', 'mp3', 'flac', 'ac3', 'eac3'];
 const COPYABLE_VIDEO = ['avc', 'hevc', 'vp9', 'av1'];
 
 import { langName, normLang } from './lang.js';
+import { relayed } from './addons.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -62,15 +63,24 @@ export class Engine {
     this.encodeCodec = null;
   }
 
-  async open(url, { headers, preferredLangs = [], startAt = 0 } = {}) {
+  async open(url, { headers, preferredLangs = [], startAt = 0, relayUrl = '' } = {}) {
     this.url = url;
     this.onStatus('Opening stream…');
     registerCoders();
     try {
       const requestInit = headers ? { headers } : undefined;
+      // Can JS read this link directly? If not (no CORS), go through the relay if one is set.
+      let readUrl = url;
+      this.viaRelay = false;
+      if (!(await canReadCrossOrigin(url, requestInit))) {
+        if (!relayUrl) throw new Error('Failed to fetch (no CORS)');
+        readUrl = relayed(relayUrl, url);
+        this.viaRelay = true;
+        this.log('stream blocks CORS, using relay');
+      }
       this.input = new Input({
         formats: ALL_FORMATS,
-        source: new UrlSource(url, { requestInit, parallelism: 2, maxCacheSize: 48 * 1024 * 1024 }),
+        source: new UrlSource(readUrl, { requestInit, parallelism: 2, maxCacheSize: 48 * 1024 * 1024 }),
       });
       const format = await this.input.getFormat();
       this.videoTrack = await this.input.getPrimaryVideoTrack();
@@ -284,6 +294,14 @@ export class Engine {
   }
 }
 
+async function canReadCrossOrigin(url, requestInit) {
+  try {
+    const r = await fetch(url, { ...(requestInit || {}), headers: { ...(requestInit?.headers || {}), Range: 'bytes=0-0' } });
+    r.body?.cancel().catch(() => {});
+    return true;
+  } catch { return false; }
+}
+
 function isBuffered(video, t) {
   const b = video.buffered;
   for (let i = 0; i < b.length; i++) if (t >= b.start(i) && t < b.end(i) - 0.5) return true;
@@ -292,8 +310,11 @@ function isBuffered(video, t) {
 
 function describeError(e) {
   const m = String(e?.message || e);
+  if (/no CORS/.test(m)) {
+    return 'the stream server does not allow in-browser reading (no CORS headers) and no relay is set up';
+  }
   if (/Failed to fetch|NetworkError|CORS|Load failed/i.test(m)) {
-    return 'the stream server does not allow in-browser reading (no CORS headers)';
+    return 'the stream could not be read in the browser (network/CORS error)';
   }
   return m;
 }

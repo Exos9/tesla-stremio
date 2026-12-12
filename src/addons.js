@@ -17,7 +17,14 @@ export const DEFAULT_SETTINGS = {
   subsOnByDefault: false,
   hideTorrents: false,
   hideIncompatible: false, // HEVC / HDR / Dolby Vision hints in stream titles
+  relayUrl: '',            // e.g. https://tesla-stremio-relay.x.workers.dev/?token=abc (see relay/README.md)
 };
+
+export function relayed(relayUrl, url) {
+  const r = new URL(relayUrl);
+  r.searchParams.set('url', url);
+  return r.toString();
+}
 
 const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } };
 const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
