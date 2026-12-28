@@ -114,3 +114,4 @@ h2 small { font-size: 16px; color: var(--muted); font-weight: normal; margin-lef
 
 .icon { display: inline-flex; vertical-align: middle; line-height: 0; }
 .pbtn, .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.pnet { position: absolute; top: calc(50% + 56px); left: 50%; transform: translateX(-50%); color: var(--muted); font-size: 18px; text-align: center; max-width: 70vw; background: rgba(0,0,0,.6); padding: 8px 16px; border-radius: 10px; }

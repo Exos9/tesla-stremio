@@ -254,7 +254,8 @@ async function viewPlayer() {
         h('div', { class: 'spacer' }),
         audioBtn, subsBtn,
         h('button', { class: 'pbtn', onclick: () => { document.fullscreenElement ? document.exitFullscreen() : player.requestFullscreen?.().catch(() => {}); } }, icon('fullscreen', 32)))));
-  const player = h('div', { class: 'player' }, video, statusEl, banner, controls, menu);
+  const netEl = h('div', { class: 'pnet hidden' });
+  const player = h('div', { class: 'player' }, video, statusEl, netEl, banner, controls, menu);
   app.replaceChildren(player);
 
   // auto-hide controls
@@ -279,6 +280,16 @@ async function viewPlayer() {
     onTracks: (tracks, sel) => { audioTracks = tracks; audioSel = sel; },
   });
   activeEngine = engine;
+  // while loading/buffering, show network speed vs. what the stream needs
+  const netTimer = setInterval(() => {
+    if (!document.body.contains(player)) { clearInterval(netTimer); return; }
+    const show = !statusEl.classList.contains('hidden') && !statusEl.classList.contains('error') && engine.mode !== 'native';
+    netEl.classList.toggle('hidden', !show);
+    if (!show) return;
+    const net = engine.meter.mbps(), need = engine.streamMbps;
+    netEl.textContent = `Network ${net.toFixed(1)} Mbps` + (need ? ` · this stream needs about ${need.toFixed(1)} Mbps` : '')
+      + (need && net > 0.2 && net < need ? '. Too slow for this stream: pick a smaller file (1080p WEB-DL instead of remux/4K).' : '');
+  }, 1000);
 
   const resume = progress.get(cur.id);
   const startAt = resume && resume.stream?.url === cur.stream.url && resume.position < resume.duration - 30 ? resume.position : 0;

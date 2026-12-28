@@ -66,6 +66,8 @@ export class Engine {
     this.duration = 0;
     this.currentAudioId = null;
     this.encodeCodec = null;
+    this.meter = new NetMeter();
+    this.streamMbps = null;
   }
 
   async open(url, { headers, preferredLangs = [], startAt = 0, relayUrl = '' } = {}) {
@@ -85,7 +87,7 @@ export class Engine {
       }
       this.input = new Input({
         formats: ALL_FORMATS,
-        source: new UrlSource(readUrl, { requestInit, parallelism: 2, maxCacheSize: 16 * 1024 * 1024 }),
+        source: new UrlSource(readUrl, { requestInit, parallelism: 2, maxCacheSize: 16 * 1024 * 1024, fetchFn: meteredFetch(this.meter) }),
       });
       const format = await this.input.getFormat();
       this.videoTrack = await this.input.getPrimaryVideoTrack();
@@ -96,6 +98,7 @@ export class Engine {
       const size = await this.input.source.getSizeOrNull().catch(() => null);
       const bytesPerSec = size && this.duration ? size / this.duration : 2.5e6;
       this.aheadLimit = Math.max(MIN_AHEAD_S, Math.min(MAX_AHEAD_S, MAX_BYTES_AHEAD / bytesPerSec));
+      this.streamMbps = size ? bytesPerSec * 8 / 1e6 : null;
       this.log(`~${(bytesPerSec * 8 / 1e6).toFixed(1)} Mbps, buffering ${this.aheadLimit.toFixed(0)}s ahead`);
 
       if (!this.videoTrack) throw new Error('No video track found');
@@ -172,7 +175,7 @@ export class Engine {
     const old = this.session;
     if (old) { old.dead = true; old.conv?.cancel().catch(() => {}); }
     const wasPaused = this.session ? this.video.paused : false;
-    const s = { dead: false, conv: null, sb: null, queue: [], queuedBytes: 0, startTime };
+    const s = { dead: false, conv: null, sb: null, queue: [], queuedBytes: 0, startTime, fragStarts: [] };
     this.session = s;
     this.currentAudioId = audioId;
     this.onStatus(startTime > 0 ? 'Buffering…' : 'Starting…');
@@ -213,7 +216,11 @@ export class Engine {
       },
     });
     output = new Output({
-      format: new Mp4OutputFormat({ fastStart: 'fragmented', minimumFragmentDuration: 1 }),
+      format: new Mp4OutputFormat({
+        fastStart: 'fragmented', minimumFragmentDuration: 1,
+        // fragment starts are video key frames: the only safe points to free buffer up to
+        onMoof: (_d, _p, ts) => { s.fragStarts.push(startTime + ts); },
+      }),
       target: new StreamTarget(writable),
     });
 
@@ -261,10 +268,14 @@ export class Engine {
     if (s.dead || !s.sb || s.sb.updating || !s.queue.length) return;
     if (s.ms.readyState !== 'open') return;
     // free already-played video first (updateend will call pump again)
+    // Cut only at a fragment start (= key frame). Cutting mid-GOP makes MSE also drop
+    // the frames up to the next key frame, which can punch a hole at the playhead.
     const b = this.video.buffered;
     if (b.length) {
-      const cut = this.video.currentTime - KEEP_BEHIND_S;
-      if (cut - b.start(0) > 2) { try { s.sb.remove(0, cut); return; } catch {} }
+      const target = this.video.currentTime - KEEP_BEHIND_S;
+      let cut = -1;
+      while (s.fragStarts.length && s.fragStarts[0] <= target) cut = s.fragStarts.shift();
+      if (cut > b.start(0) + 1) { try { s.sb.remove(0, cut); return; } catch {} }
     }
     // concatenate queued writes into one append
     let total = 0;
@@ -307,6 +318,29 @@ export class Engine {
     this.video.removeAttribute('src');
     this.video.load();
   }
+}
+
+// Measures download speed of the stream reads (rolling ~6 s window).
+class NetMeter {
+  constructor() { this.samples = []; }
+  add(n) { this.samples.push([performance.now(), n]); }
+  mbps() {
+    const now = performance.now();
+    this.samples = this.samples.filter(([t]) => now - t < 6000);
+    if (!this.samples.length) return 0;
+    const bytes = this.samples.reduce((a, [, n]) => a + n, 0);
+    const span = Math.max(1000, now - this.samples[0][0]);
+    return (bytes * 8) / (span / 1000) / 1e6;
+  }
+}
+
+function meteredFetch(meter) {
+  return async (input, init) => {
+    const r = await fetch(input, init);
+    if (!r.body) return r;
+    const body = r.body.pipeThrough(new TransformStream({ transform(chunk, ctl) { meter.add(chunk.byteLength); ctl.enqueue(chunk); } }));
+    return new Response(body, { status: r.status, statusText: r.statusText, headers: r.headers });
+  };
 }
 
 async function canReadCrossOrigin(url, requestInit) {
