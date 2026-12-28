@@ -28,8 +28,13 @@ function registerCoders() {
   registerTrueHdDecoder();
 }
 
-const MAX_AHEAD_S = 90;        // stop pulling from network once this far ahead
-const KEEP_BEHIND_S = 30;      // drop buffer older than this when memory gets tight
+// Memory budget. The Tesla browser tab gets killed ("Aw, Snap! error code 9") if
+// it holds too much, so buffers are capped in bytes, not only in seconds.
+const MAX_BYTES_AHEAD = 40 * 1024 * 1024; // roughly how much video to hold ahead of the playhead
+const MAX_AHEAD_S = 30;                   // never more than this many seconds ahead
+const MIN_AHEAD_S = 6;                    // but always at least this much
+const KEEP_BEHIND_S = 8;                  // played video kept for small rewinds, the rest is freed
+const MAX_QUEUE_BYTES = 2 * 1024 * 1024;
 const COPYABLE_AUDIO = ['aac', 'opus', 'mp3', 'flac', 'ac3', 'eac3'];
 const COPYABLE_VIDEO = ['avc', 'hevc', 'vp9', 'av1'];
 
@@ -80,7 +85,7 @@ export class Engine {
       }
       this.input = new Input({
         formats: ALL_FORMATS,
-        source: new UrlSource(readUrl, { requestInit, parallelism: 2, maxCacheSize: 48 * 1024 * 1024 }),
+        source: new UrlSource(readUrl, { requestInit, parallelism: 2, maxCacheSize: 16 * 1024 * 1024 }),
       });
       const format = await this.input.getFormat();
       this.videoTrack = await this.input.getPrimaryVideoTrack();
@@ -88,6 +93,10 @@ export class Engine {
       this.duration = (await this.input.getDurationFromMetadata().catch(() => null))
         || (await this.input.computeDuration());
       this.log('format', format.name, 'duration', this.duration);
+      const size = await this.input.source.getSizeOrNull().catch(() => null);
+      const bytesPerSec = size && this.duration ? size / this.duration : 2.5e6;
+      this.aheadLimit = Math.max(MIN_AHEAD_S, Math.min(MAX_AHEAD_S, MAX_BYTES_AHEAD / bytesPerSec));
+      this.log(`~${(bytesPerSec * 8 / 1e6).toFixed(1)} Mbps, buffering ${this.aheadLimit.toFixed(0)}s ahead`);
 
       if (!this.videoTrack) throw new Error('No video track found');
       const vcodec = this.videoTrack.codec;
@@ -198,7 +207,7 @@ export class Engine {
         s.queuedBytes += chunk.data.byteLength;
         this.pump(s);
         // backpressure: don't run too far ahead of the playhead
-        while (!s.dead && (s.queuedBytes > 4 * 1024 * 1024 || this.bufferedAhead() > MAX_AHEAD_S)) {
+        while (!s.dead && (s.queuedBytes > MAX_QUEUE_BYTES || this.bufferedAhead() > (this.aheadLimit || MAX_AHEAD_S))) {
           await sleep(250);
         }
       },
@@ -251,6 +260,12 @@ export class Engine {
   pump(s) {
     if (s.dead || !s.sb || s.sb.updating || !s.queue.length) return;
     if (s.ms.readyState !== 'open') return;
+    // free already-played video first (updateend will call pump again)
+    const b = this.video.buffered;
+    if (b.length) {
+      const cut = this.video.currentTime - KEEP_BEHIND_S;
+      if (cut - b.start(0) > 2) { try { s.sb.remove(0, cut); return; } catch {} }
+    }
     // concatenate queued writes into one append
     let total = 0;
     for (const q of s.queue) total += q.byteLength;

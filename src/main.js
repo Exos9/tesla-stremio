@@ -5,6 +5,7 @@ import {
 } from './addons.js';
 import { langName, normLang } from './lang.js';
 import { loadSubtitle } from './subs.js';
+import { icon, plainText } from './icons.js';
 import { runDiagnostics, testStreamUrl } from './diagnostics.js';
 
 // ---------- tiny DOM helper ----------
@@ -129,7 +130,7 @@ async function viewDetail(type, id) {
         h('div', { class: 'dsub' }, [meta.releaseInfo || meta.year, meta.runtime, meta.imdbRating && `IMDb ${meta.imdbRating}`, (meta.genres || meta.genre || []).slice(0, 3).join(', ')].filter(Boolean).join(' · ')),
         h('p', { class: 'ddesc' }, meta.description || ''),
         type !== 'series' || !meta.videos?.length
-          ? h('button', { class: 'btn primary big', onclick: () => go(`#/streams/${type}/${encodeURIComponent(meta.id)}`) }, '▶  Find streams')
+          ? h('button', { class: 'btn primary big', onclick: () => go(`#/streams/${type}/${encodeURIComponent(meta.id)}`) }, icon('play', 30), ' Find streams')
           : null,
       )));
   const parts = [info];
@@ -196,8 +197,8 @@ async function viewStreams(type, id) {
         else if (c.kind === 'external') window.open(s.externalUrl, '_blank');
         else toast(c.kind === 'torrent' ? 'Torrent streams need a streaming server. Use a debrid-enabled addon (e.g. Torrentio + Real-Debrid) to get direct links.' : 'Not supported yet');
       } },
-        h('div', { class: 'sname' }, (s.name || addon.manifest.name).replace(/\n/g, ' ')),
-        h('div', { class: 'stitle' }, (s.title || s.description || '').split('\n').map((l) => h('div', {}, l))),
+        h('div', { class: 'sname' }, plainText(s.name || addon.manifest.name).replace(/\n/g, ' ')),
+        h('div', { class: 'stitle' }, plainText(s.title || s.description || '').split('\n').map((l) => h('div', {}, l))),
         h('div', { class: 'tags' }, c.tags.map((t) => h('span', { class: 'tag' + (['HEVC', 'HDR/DV', 'AV1'].includes(t) ? ' warn' : '') }, t)),
           c.kind === 'torrent' ? h('span', { class: 'tag bad' }, 'Torrent') : null,
           c.size ? h('span', { class: 'tag' }, c.size) : null)));
@@ -234,25 +235,25 @@ async function viewPlayer() {
   const timeEl = h('div', { class: 'ptime' }, '0:00 / --:--');
   const seek = h('input', { class: 'pseek', type: 'range', min: 0, max: 1000, value: 0 });
   const bufBar = h('div', { class: 'pbuf' });
-  const playBtn = h('button', { class: 'pbtn big' }, '❚❚');
+  const playBtn = h('button', { class: 'pbtn big' }, icon('pause', 36));
   const audioBtn = h('button', { class: 'pbtn' }, 'Audio');
   const subsBtn = h('button', { class: 'pbtn' }, 'Subtitles');
   const modeEl = h('span', { class: 'pmode' });
   const menu = h('div', { class: 'pmenu hidden' });
-  const backBtn = h('button', { class: 'pbtn', onclick: () => history.back() }, '‹ Back');
+  const backBtn = h('button', { class: 'pbtn', onclick: () => history.back() }, icon('chevronLeft', 28), ' Back');
 
   const controls = h('div', { class: 'pcontrols' },
     h('div', { class: 'ptop' }, backBtn, titleEl, modeEl),
     h('div', { class: 'pbottom' },
       h('div', { class: 'pseekwrap' }, bufBar, seek),
       h('div', { class: 'prow' },
-        h('button', { class: 'pbtn', onclick: () => engine.seek(video.currentTime - 10) }, '⟲ 10'),
+        h('button', { class: 'pbtn', onclick: () => engine.seek(video.currentTime - 10) }, icon('back10', 32), '10'),
         playBtn,
-        h('button', { class: 'pbtn', onclick: () => engine.seek(video.currentTime + 30) }, '30 ⟳'),
+        h('button', { class: 'pbtn', onclick: () => engine.seek(video.currentTime + 30) }, '30', icon('fwd30', 32)),
         timeEl,
         h('div', { class: 'spacer' }),
         audioBtn, subsBtn,
-        h('button', { class: 'pbtn', onclick: () => { document.fullscreenElement ? document.exitFullscreen() : player.requestFullscreen?.().catch(() => {}); } }, '⛶'))));
+        h('button', { class: 'pbtn', onclick: () => { document.fullscreenElement ? document.exitFullscreen() : player.requestFullscreen?.().catch(() => {}); } }, icon('fullscreen', 32)))));
   const player = h('div', { class: 'player' }, video, statusEl, banner, controls, menu);
   app.replaceChildren(player);
 
@@ -302,8 +303,8 @@ async function viewPlayer() {
 
   // controls wiring
   playBtn.onclick = () => (video.paused ? video.play() : video.pause());
-  video.addEventListener('play', () => { playBtn.textContent = '❚❚'; poke(); });
-  video.addEventListener('pause', () => { playBtn.textContent = '▶'; player.classList.remove('idle'); });
+  video.addEventListener('play', () => { playBtn.replaceChildren(icon('pause', 36)); poke(); });
+  video.addEventListener('pause', () => { playBtn.replaceChildren(icon('play', 36)); player.classList.remove('idle'); });
   video.addEventListener('waiting', () => { if (statusEl.classList.contains('hidden')) { statusEl.textContent = 'Buffering…'; statusEl.classList.remove('hidden'); } });
   video.addEventListener('playing', () => { if (!statusEl.classList.contains('error')) statusEl.classList.add('hidden'); });
   let seeking = false;
@@ -331,7 +332,7 @@ async function viewPlayer() {
 
   const showMenu = (title, items) => {
     menu.replaceChildren(h('div', { class: 'mtitle' }, title,
-      h('button', { class: 'pbtn', onclick: () => menu.classList.add('hidden') }, '✕')),
+      h('button', { class: 'pbtn', onclick: () => menu.classList.add('hidden') }, icon('close', 28))),
     h('div', { class: 'mitems' }, items));
     menu.classList.remove('hidden');
     player.classList.remove('idle');
@@ -462,8 +463,8 @@ async function viewSettings() {
   addonList.replaceChildren(...all.map((ad) => h('div', { class: 'addon' },
     ad.manifest?.logo ? h('img', { src: ad.manifest.logo, alt: '' }) : h('div', { class: 'nologo' }),
     h('div', { class: 'aname' }, ad.manifest?.name || ad.url, h('small', {}, ad.error ? `Error: ${ad.error}` : (ad.manifest.resources || []).map((r) => r.name || r).join(', '))),
-    h('button', { class: 'btn small', onclick: () => { addons.move(ad.url, -1); viewSettings(); } }, '↑'),
-    h('button', { class: 'btn small', onclick: () => { addons.move(ad.url, 1); viewSettings(); } }, '↓'),
+    h('button', { class: 'btn small', onclick: () => { addons.move(ad.url, -1); viewSettings(); } }, icon('up', 26)),
+    h('button', { class: 'btn small', onclick: () => { addons.move(ad.url, 1); viewSettings(); } }, icon('down', 26)),
     h('button', { class: 'btn small danger', onclick: () => { addons.remove(ad.url); viewSettings(); } }, 'Remove'))));
 }
 
